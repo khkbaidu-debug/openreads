@@ -15,16 +15,14 @@ import 'package:openreads/logic/bloc/open_library_search_bloc/open_library_searc
 import 'package:openreads/logic/cubit/default_book_status_cubit.dart';
 import 'package:openreads/logic/cubit/default_book_tags_cubit.dart';
 import 'package:openreads/logic/cubit/edit_book_cubit.dart';
-import 'package:openreads/model/ol_edition_result.dart';
+import 'package:openreads/model/kakao_book.dart';
 import 'package:openreads/model/reading.dart';
 import 'package:openreads/model/book.dart';
-import 'package:openreads/model/ol_search_result.dart';
-import 'package:openreads/resources/open_library_service.dart';
+import 'package:openreads/resources/kakao_book_service.dart';
 import 'package:openreads/ui/add_book_screen/add_book_screen.dart';
 import 'package:openreads/ui/add_book_screen/widgets/widgets.dart';
 import 'package:openreads/ui/barcode_scanner_screen/barcode_scanner_screen.dart';
 import 'package:openreads/ui/common/keyboard_dismissable.dart';
-import 'package:openreads/ui/search_ol_editions_screen/search_ol_editions_screen.dart';
 import 'package:openreads/ui/search_ol_screen/widgets/widgets.dart';
 
 class SearchOLScreen extends StatefulWidget {
@@ -53,87 +51,44 @@ class _SearchOLScreenState extends State<SearchOLScreen>
   bool searchActivated = false;
   bool _searchingISBN = false;
   bool _searchingISBNError = false;
+  bool _reachedEnd = false;
 
-  late final _pagingController = PagingController<int, OLSearchResultDoc>(
+  final _kakaoBookService = KakaoBookService();
+
+  late final _pagingController = PagingController<int, KakaoBook>(
     fetchPage: (pageKey) => _fetchPage(pageKey),
-    getNextPageKey: (state) =>
-        state.lastPageIsEmpty ? null : state.nextIntPageKey,
+    getNextPageKey: (state) {
+      if (_reachedEnd || state.lastPageIsEmpty) return null;
+      final next = state.nextIntPageKey;
+      if (next > 50) return null;
+      return next;
+    },
   );
 
-  void _saveNoEdition({
-    required List<String> editions,
-    required String title,
-    String? subtitle,
-    required String author,
-    int? firstPublishYear,
-    int? pagesMedian,
-    int? cover,
-    List<String>? isbn,
-    String? olid,
-  }) {
-    final defaultBookFormat = context.read<DefaultBooksFormatCubit>().state;
-    final defaultTags = context.read<DefaultBookTagsCubit>().state;
-
-    final book = Book(
-      title: title,
-      subtitle: subtitle,
-      author: author,
-      status: widget.status,
-      favourite: false,
-      pages: pagesMedian,
-      isbn: (isbn != null && isbn.isNotEmpty) ? isbn[0] : null,
-      olid: (olid != null) ? olid.replaceAll('/works/', '') : null,
-      publicationYear: firstPublishYear,
-      bookFormat: defaultBookFormat,
-      readings: List<Reading>.empty(growable: true),
-      tags: defaultTags.isNotEmpty ? defaultTags.join('|||||') : null,
-      dateAdded: DateTime.now(),
-      dateModified: DateTime.now(),
-    );
-
-    context.read<EditBookCubit>().setBook(book);
-
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => AddBookScreen(
-          fromOpenLibrary: true,
-          coverOpenLibraryID: cover,
-          work: olid,
-        ),
-      ),
-    );
+  String _clip(String value, [int max = 255]) {
+    if (value.length <= max) return value;
+    return value.substring(0, max);
   }
 
-  void _saveEdition({
-    required OLEditionResult result,
-    required int? cover,
-    String? work,
-    String? authors,
-  }) {
+  void _saveKakaoBook(KakaoBook result) {
     if (!mounted) return;
 
     final defaultBookFormat = context.read<DefaultBooksFormatCubit>().state;
     final defaultTags = context.read<DefaultBookTagsCubit>().state;
-
     final addDate = DateTime.now();
 
     final book = Book(
-      title: result.title!,
-      subtitle: result.subtitle,
-      author: authors ?? '',
-      pages: result.numberOfPages,
+      title: _clip(result.title),
+      author: _clip(result.authorLabel),
+      publisher: result.publisher == null ? null : _clip(result.publisher!),
+      description: result.contents,
       status: widget.status,
       favourite: false,
-      isbn: (result.isbn13 != null && result.isbn13!.isNotEmpty)
-          ? result.isbn13![0]
-          : (result.isbn10 != null && result.isbn10!.isNotEmpty)
-              ? result.isbn10![0]
-              : null,
-      olid: (result.key != null) ? result.key!.replaceAll('/books/', '') : null,
-      publicationYear: int.tryParse(result.publishDate ?? ''),
-      bookFormat: result.physicalFormat ?? defaultBookFormat,
+      isbn: result.isbn,
+      publicationYear: result.publicationYear,
+      bookFormat: defaultBookFormat,
       readings: List<Reading>.empty(growable: true),
-      tags: defaultTags.isNotEmpty == true ? defaultTags.join('|||||') : null,
+      tags: defaultTags.isNotEmpty ? defaultTags.join('|||||') : null,
       dateAdded: addDate,
       dateModified: addDate,
     );
@@ -144,41 +99,42 @@ class _SearchOLScreenState extends State<SearchOLScreen>
       MaterialPageRoute(
         builder: (_) => AddBookScreen(
           fromOpenLibrary: true,
-          fromOpenLibraryEdition: true,
-          work: work,
-          coverOpenLibraryID: cover,
+          coverImageUrl: result.thumbnail,
         ),
       ),
     );
   }
 
-  Future<List<OLSearchResultDoc>> _fetchPage(int pageKey) async {
+  Future<List<KakaoBook>> _fetchPage(int pageKey) async {
     final searchTimestampSaved = DateTime.now().millisecondsSinceEpoch;
     searchTimestamp = searchTimestampSaved;
 
     try {
       if (_searchTerm == null) return [];
 
-      final newItems = await OpenLibraryService().getResults(
+      final newItems = await _kakaoBookService.search(
         query: _searchTerm!,
-        offset: (pageKey - 1) * _pageSize,
-        limit: _pageSize,
+        page: pageKey,
+        size: _pageSize,
         searchType: _getOLSearchTypeEnum(
           context.read<OpenLibrarySearchBloc>().state,
         ),
       );
 
-      // Used to cancel the request if a new search is startedpageKey
-      // to avoid showing results from a previous search
+      // Ignore results from a search that was replaced by a newer one.
       if (searchTimestamp != searchTimestampSaved) return [];
 
+      _reachedEnd = newItems.isEnd;
+
       setState(() {
-        numberOfResults = newItems.numFound;
+        numberOfResults = newItems.totalCount;
       });
 
-      return newItems.docs;
+      return newItems.books;
     } catch (error) {
-      // TODO: Handle error and show message to user
+      if (mounted) {
+        errorSnackBar(LocaleKeys.internal_error.tr());
+      }
       return [];
     }
   }
@@ -187,10 +143,12 @@ class _SearchOLScreenState extends State<SearchOLScreen>
     if (_searchController.text.isEmpty) return;
 
     FocusManager.instance.primaryFocus?.unfocus();
+    _reachedEnd = false;
     setState(() {
       _searchingISBNError = false;
       _searchingISBN = false;
       searchActivated = true;
+      numberOfResults = null;
     });
 
     if (context.read<OpenLibrarySearchBloc>().state is OpenLibrarySearchISBN) {
@@ -208,50 +166,25 @@ class _SearchOLScreenState extends State<SearchOLScreen>
       _searchingISBNError = false;
       _searchingISBN = true;
     });
-    final edition = await OpenLibraryService().getEditionByISBN(isbn: isbn);
-
-    final authorKeys = List<String>.empty(growable: true);
-    for (final author in edition?.authors ?? []) {
-      if (author.key != null) authorKeys.add(author.key!);
-    }
-
-    // many editions have no authors, they are only listed in the work
-    final workKey = edition?.works != null && edition!.works!.isNotEmpty
-        ? edition.works![0].key
-        : null;
-    if (authorKeys.isEmpty && workKey != null) {
-      try {
-        final work = await OpenLibraryService().getWork(workKey);
-        authorKeys.addAll(work.authorKeys ?? []);
-      } catch (error) {
-        // the book can still be added without authors
+    KakaoBook? book;
+    try {
+      book = await _kakaoBookService.searchByIsbn(isbn);
+    } catch (error) {
+      book = null;
+      if (mounted) {
+        errorSnackBar(LocaleKeys.internal_error.tr());
       }
     }
 
-    final authors = List<String>.empty(growable: true);
-    for (final authorKey in authorKeys) {
-      final authorResult = await OpenLibraryService().getAuthor(key: authorKey);
+    if (!mounted) return;
 
-      if (authorResult?.name != null) {
-        authors.add(authorResult!.name!);
-      }
-    }
-
-    if (edition != null) {
+    if (book != null) {
       setState(() {
         searchActivated = false;
+        _searchingISBN = false;
       });
 
-      _saveEdition(
-        result: edition,
-        cover: edition.covers != null && edition.covers!.isNotEmpty
-            ? edition.covers![0]
-            : null,
-        work: edition.works != null && edition.works!.isNotEmpty
-            ? edition.works![0].key
-            : null,
-        authors: authors.join(', '),
-      );
+      _saveKakaoBook(book);
     } else {
       setState(() {
         _searchingISBN = false;
@@ -358,29 +291,6 @@ class _SearchOLScreenState extends State<SearchOLScreen>
     );
   }
 
-  _onChooseEditionPressed(OLSearchResultDoc item) {
-    FocusManager.instance.primaryFocus?.unfocus();
-
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => SearchOLEditionsScreen(
-          status: widget.status,
-          editions: item.editionKey!,
-          title: item.title!,
-          subtitle: item.subtitle,
-          author: (item.authorName != null && item.authorName!.isNotEmpty)
-              ? item.authorName!.join(', ')
-              : '',
-          pagesMedian: item.medianPages,
-          isbn: item.isbn,
-          olid: item.key,
-          firstPublishYear: item.firstPublishYear,
-        ),
-      ),
-    );
-  }
-
   @override
   void initState() {
     super.initState();
@@ -446,10 +356,10 @@ class _SearchOLScreenState extends State<SearchOLScreen>
       child: PagingListener(
         controller: _pagingController,
         builder: (context, state, fetchNextPage) =>
-            PagedListView<int, OLSearchResultDoc>(
+            PagedListView<int, KakaoBook>(
           state: state,
           fetchNextPage: fetchNextPage,
-          builderDelegate: PagedChildBuilderDelegate<OLSearchResultDoc>(
+          builderDelegate: PagedChildBuilderDelegate<KakaoBook>(
             firstPageProgressIndicatorBuilder: (_) =>
                 _buildFirstPageProgressIndicator(context),
             newPageProgressIndicatorBuilder: (_) =>
@@ -476,32 +386,20 @@ class _SearchOLScreenState extends State<SearchOLScreen>
     );
   }
 
-  Builder _buildResultCard(OLSearchResultDoc item) {
+  Builder _buildResultCard(KakaoBook item) {
     return Builder(builder: (context) {
       return BookCardOL(
-        title: item.title ?? '',
-        subtitle: item.subtitle,
-        author: (item.authorName != null && item.authorName!.isNotEmpty)
-            ? item.authorName!.join(', ')
-            : '',
-        coverKey: item.coverEditionKey,
-        editions: item.editionKey,
-        pagesMedian: item.medianPages,
-        firstPublishYear: item.firstPublishYear,
-        onAddBookPressed: () => _saveNoEdition(
-          editions: item.editionKey!,
-          title: item.title ?? '',
-          subtitle: item.subtitle,
-          author: (item.authorName != null && item.authorName!.isNotEmpty)
-              ? item.authorName!.join(', ')
-              : '',
-          pagesMedian: item.medianPages,
-          isbn: item.isbn,
-          olid: item.key,
-          firstPublishYear: item.firstPublishYear,
-          cover: item.coverI,
-        ),
-        onChooseEditionPressed: () => _onChooseEditionPressed(item),
+        title: item.title,
+        subtitle: null,
+        author: item.authorLabel,
+        publisher: item.publisher,
+        coverKey: null,
+        thumbnailUrl: item.thumbnail,
+        editions: null,
+        pagesMedian: null,
+        firstPublishYear: item.publicationYear,
+        onAddBookPressed: () => _saveKakaoBook(item),
+        onChooseEditionPressed: () {},
       );
     });
   }

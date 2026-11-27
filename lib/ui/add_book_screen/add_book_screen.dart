@@ -36,6 +36,7 @@ class AddBookScreen extends StatefulWidget {
     this.editingExistingBook = false,
     this.duplicatingBook = false,
     this.coverOpenLibraryID,
+    this.coverImageUrl,
     this.work,
   });
 
@@ -44,6 +45,7 @@ class AddBookScreen extends StatefulWidget {
   final bool editingExistingBook;
   final bool duplicatingBook;
   final int? coverOpenLibraryID;
+  final String? coverImageUrl;
   final String? work;
 
   @override
@@ -262,25 +264,33 @@ class _AddBookScreenState extends State<AddBookScreen> {
     FocusManager.instance.primaryFocus?.unfocus();
   }
 
-  void _downloadCover() async {
+  void _downloadCover(String url) async {
     setState(() {
       _isCoverDownloading = true;
     });
 
-    http.get(Uri.parse(coverUrl)).then((response) async {
+    try {
+      final response = await http.get(Uri.parse(url));
       if (!mounted) return;
 
-      if (!mounted) return;
+      if (response.statusCode != 200 || response.bodyBytes.length < 100) {
+        return;
+      }
+
       await generateBlurHash(response.bodyBytes, context);
 
       if (!mounted) return;
       context.read<EditBookCoverCubit>().setCover(response.bodyBytes);
       context.read<EditBookCubit>().setHasCover(true);
-
-      setState(() {
-        _isCoverDownloading = false;
-      });
-    });
+    } catch (e) {
+      // Leave the form usable when the cover image cannot be downloaded.
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isCoverDownloading = false;
+        });
+      }
+    }
   }
 
   void _downloadWork() async {
@@ -390,9 +400,15 @@ class _AddBookScreenState extends State<AddBookScreen> {
   }
 
   void _downloadInitData() {
+    final kakaoCover = widget.coverImageUrl;
+    if (kakaoCover != null && kakaoCover.isNotEmpty) {
+      _downloadCover(kakaoCover);
+      return;
+    }
+
     if (widget.fromOpenLibrary || widget.fromOpenLibraryEdition) {
       if (widget.coverOpenLibraryID != null) {
-        _downloadCover();
+        _downloadCover(coverUrl);
       } else {
         // Remove temp cover file if book/edition has no cover
         context.read<EditBookCoverCubit>().setCover(null);

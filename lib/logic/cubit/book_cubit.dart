@@ -7,7 +7,7 @@ import 'package:openreads/core/constants/constants.dart';
 import 'package:openreads/logic/cubit/current_book_cubit.dart';
 import 'package:openreads/main.dart';
 import 'package:openreads/model/book.dart';
-import 'package:openreads/resources/open_library_service.dart';
+import 'package:openreads/resources/kakao_book_service.dart';
 import 'package:openreads/resources/repository.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:rxdart/rxdart.dart';
@@ -365,7 +365,7 @@ class BookCubit extends Cubit {
     if (book.isbn == null) return false;
     if (book.isbn!.isEmpty) return false;
 
-    final cover = await OpenLibraryService().getCover(book.isbn!);
+    final cover = await KakaoBookService().coverBytesByIsbn(book.isbn!);
     if (cover == null) return false;
 
     final file = File('${appDocumentsDirectory.path}/${book.id}.jpg');

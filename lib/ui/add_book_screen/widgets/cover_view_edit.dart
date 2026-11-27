@@ -11,7 +11,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:modal_bottom_sheet/modal_bottom_sheet.dart';
 import 'package:openreads/core/helpers/helpers.dart';
-import 'package:openreads/resources/open_library_service.dart';
+import 'package:openreads/resources/kakao_book_service.dart';
 
 import 'package:openreads/core/constants/constants.dart';
 import 'package:openreads/core/themes/app_theme.dart';
@@ -147,7 +147,7 @@ class _CoverViewEditState extends State<CoverViewEdit> {
 
     _setCoverLoading(true);
 
-    final cover = await OpenLibraryService().getCover(isbn);
+    final cover = await KakaoBookService().coverBytesByIsbn(isbn);
 
     if (cover == null) {
       CoverViewEdit.showInfoSnackbar(LocaleKeys.cover_not_found_in_ol.tr());

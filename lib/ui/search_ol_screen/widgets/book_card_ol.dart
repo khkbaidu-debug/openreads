@@ -15,6 +15,8 @@ class BookCardOL extends StatelessWidget {
     required this.subtitle,
     required this.author,
     required this.coverKey,
+    this.thumbnailUrl,
+    this.publisher,
     required this.onChooseEditionPressed,
     required this.onAddBookPressed,
     required this.editions,
@@ -26,6 +28,8 @@ class BookCardOL extends StatelessWidget {
   final String? subtitle;
   final String author;
   final String? coverKey;
+  final String? thumbnailUrl;
+  final String? publisher;
   final Function() onChooseEditionPressed;
   final Function() onAddBookPressed;
   final List<String>? editions;
@@ -33,10 +37,13 @@ class BookCardOL extends StatelessWidget {
   final int? firstPublishYear;
 
   static const String coverBaseUrl = 'https://covers.openlibrary.org/';
-  late final String coverUrl = '${coverBaseUrl}b/olid/$coverKey-M.jpg';
 
   @override
   Widget build(BuildContext context) {
+    final imageUrl = (thumbnailUrl != null && thumbnailUrl!.isNotEmpty)
+        ? thumbnailUrl!
+        : (coverKey != null ? '${coverBaseUrl}b/olid/$coverKey-M.jpg' : null);
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
       child: Container(
@@ -51,11 +58,11 @@ class BookCardOL extends StatelessWidget {
             children: [
               SizedBox(
                 width: 120,
-                child: (coverKey != null)
+                child: (imageUrl != null)
                     ? ClipRRect(
                         borderRadius: BorderRadius.circular(2),
                         child: CachedNetworkImage(
-                          imageUrl: coverUrl,
+                          imageUrl: imageUrl,
                           placeholder: (context, url) => Center(
                             child: Container(
                               padding: const EdgeInsets.all(5),
@@ -121,6 +128,17 @@ class BookCardOL extends StatelessWidget {
                           overflow: TextOverflow.clip,
                           style: const TextStyle(fontSize: 14),
                         ),
+                        (publisher != null && publisher!.isNotEmpty)
+                            ? Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  publisher!,
+                                  softWrap: true,
+                                  overflow: TextOverflow.clip,
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                              )
+                            : const SizedBox(),
                         SizedBox(
                           height: ((editions != null && editions!.isNotEmpty) ||
                                   pagesMedian != null ||
@@ -186,7 +204,7 @@ class BookCardOL extends StatelessWidget {
                                   )
                                 : const SizedBox(),
                             const SizedBox(width: 10),
-                            (pagesMedian != null)
+                            (firstPublishYear != null)
                                 ? Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
